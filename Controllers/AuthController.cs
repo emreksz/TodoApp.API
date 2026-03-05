@@ -1,3 +1,4 @@
+
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -6,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using TodoApp.API.Data;
 using TodoApp.API.DTOs;
+using TodoApp.API.Helper;
+
 
 namespace TodoApp.API.Controllers;
 
@@ -16,7 +19,6 @@ public class AuthController : ControllerBase
     private readonly TodoAppDbContext _context;
     private readonly IConfiguration _config;
 
-    
     public AuthController(TodoAppDbContext context, IConfiguration config)
     {
         _context = context;
@@ -26,21 +28,24 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
-        
+        var masterKey = _config["Security:EncryptionKey"];
+
+        var encryptedInputPassword = EncryptionHelper.Encrypt(request.Password, masterKey);
+
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
         {
             return Unauthorized(new { message = "Username and password are required" });
         }
 
         var user = await _context.Users
-            .FirstOrDefaultAsync(u => u.Username == request.Username && u.Password == request.Password);
+            .FirstOrDefaultAsync(u => u.Username == request.Username && u.Password == encryptedInputPassword);
 
         if (user == null)
         {
             return Unauthorized(new { message = "Invalid username or password" });
         }
 
-        
+
         var token = GenerateJwtToken(user);
 
         return Ok(new
@@ -52,9 +57,10 @@ public class AuthController : ControllerBase
         });
     }
     [HttpPost("register")]
-    public async Task<IActionResult> Register([FromBody] LoginRequest request)
+    public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
-        // Aynı isimde kullanıcı var mı kontrolü
+        var masterKey = _config["Security:EncryptionKey"];
+
         if (await _context.Users.AnyAsync(u => u.Username == request.Username))
         {
             return BadRequest(new { message = "Bu kullanıcı adı zaten alınmış." });
@@ -63,7 +69,7 @@ public class AuthController : ControllerBase
         var user = new TodoApp.API.Models.User
         {
             Username = request.Username,
-            Password = request.Password, // Şifreleme (hashing) ekleyene kadar düz metin
+            Password = EncryptionHelper.Encrypt(request.Password, masterKey),
             CreatedDate = DateTime.Now
         };
 
@@ -75,12 +81,12 @@ public class AuthController : ControllerBase
 
     private string GenerateJwtToken(Models.User user)
     {
-        
+
         var jwtKey = _config["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is missing in appsettings.json");
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
-      
+
         var claims = new[]
         {
             new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),
